@@ -40,5 +40,6 @@ agy-peers doctor --json
 
 ## Documentation
 
+- [Initial Design Brief](docs/initial-design-brief.md)
 - [Milestone 0 Empirical Probe Evidence](docs/probe-evidence.md)
 - [Protocol & State Machine Specification](docs/protocol.md)
