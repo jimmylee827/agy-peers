@@ -64,8 +64,11 @@ Question tabs, and Antigravity ↔ Claude Code across runtimes).
      billing refactor chat"*) or runtime/state (*"the running Claude session"*)
      that uniquely matches 1 peer.
    - If 2+ conversations could match and you are not 100% sure, **STOP and ask
-     the user which conversation to message**, listing each candidate's
-     `@alias`, `title`, `runtime`, `run_state`, and `last_active_ago`.
+     the user which conversation to message** using your interactive picker tool
+     (**`AskUserQuestion`** in Claude Code, **`ask_question`** in Antigravity —
+     listing up to the top 4 most-recent/active candidates formatted as
+     `@alias — "<title>" (<runtime>, <run_state>, <last_active_ago>)`, or a
+     concise numbered list in headless/CLI sessions without a question tool).
    - `send_peer` also mechanically enforces this: targeting a bare project name
      with multiple live peers returns `error: "ambiguous_target"` with the full
      `candidates` list.
