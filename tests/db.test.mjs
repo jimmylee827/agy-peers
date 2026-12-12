@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { getControl, makeId, openDb, setControl, withImmediateTransaction } from '../lib/db.mjs';
 
@@ -64,4 +65,52 @@ test('makeId produces unique lexicographically sortable IDs', () => {
   assert.ok(a.startsWith('msg_'));
   assert.ok(a < b);
   assert.notEqual(makeId('msg', 1_700_000_000_000), makeId('msg', 1_700_000_000_000));
+});
+
+test('openDb migrates an existing v1 database to v2 preserving rows and enabling cancelled state', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-peers-mig-'));
+  try {
+    const dbPath = path.join(tmp, 'bus.db');
+    const raw = new DatabaseSync(dbPath);
+    raw.exec(`
+      CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+      INSERT INTO schema_migrations (version, applied_at) VALUES (1, 1000);
+      CREATE TABLE threads (
+        thread_id TEXT PRIMARY KEY, subject TEXT, created_by TEXT NOT NULL,
+        max_hops INTEGER NOT NULL DEFAULT 6, hop_count INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL DEFAULT 'open', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+      );
+      INSERT INTO threads VALUES ('thr_1', NULL, 'agy-app:a', 6, 1, 'open', 1000, 1000);
+      CREATE TABLE messages (
+        msg_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, reply_to TEXT,
+        from_peer_id TEXT NOT NULL, to_peer_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('request', 'reply', 'fyi')),
+        wake_policy TEXT NOT NULL CHECK (wake_policy IN ('auto', 'passive')),
+        body TEXT NOT NULL, content_hash TEXT NOT NULL,
+        delivery_state TEXT NOT NULL CHECK (
+          delivery_state IN ('queued','claiming','delivered_hook','delivered_agentapi','delivered_relay','delivered_cli','acked','dead_letter')
+        ),
+        claim_owner TEXT, claim_expires_at INTEGER, attempts INTEGER NOT NULL DEFAULT 0,
+        next_attempt_at INTEGER NOT NULL DEFAULT 0, last_error TEXT,
+        created_at INTEGER NOT NULL, delivered_at INTEGER, acked_at INTEGER,
+        FOREIGN KEY (thread_id) REFERENCES threads(thread_id)
+      );
+      INSERT INTO messages VALUES ('msg_1','thr_1',NULL,'agy-app:a','agy-app:b','request','auto','hi','h1','queued',NULL,NULL,0,0,NULL,1000,NULL,NULL);
+    `);
+    raw.close();
+
+    const { db } = openDb(tmp);
+    try {
+      const v2 = db.prepare('SELECT version FROM schema_migrations WHERE version = 2').get();
+      assert.equal(v2?.version, 2);
+      const row = db.prepare('SELECT * FROM messages WHERE msg_id = ?').get('msg_1');
+      assert.equal(row.body, 'hi');
+      db.prepare("UPDATE messages SET delivery_state = 'cancelled' WHERE msg_id = ?").run('msg_1');
+      assert.equal(db.prepare('SELECT delivery_state FROM messages WHERE msg_id = ?').get('msg_1').delivery_state, 'cancelled');
+    } finally {
+      db.close();
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

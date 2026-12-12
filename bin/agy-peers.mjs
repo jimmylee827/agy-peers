@@ -2,6 +2,7 @@
 import process from 'node:process';
 import { initSecurityFiles } from '../lib/auth.mjs';
 import {
+  cancelMessage,
   getPauseState,
   getThreadStatus,
   listThreads,
@@ -14,7 +15,7 @@ import {
 import { canonicalPeerId, detectRuntime } from '../lib/classify.mjs';
 import { openDb } from '../lib/db.mjs';
 import { runDoctor } from '../lib/doctor.mjs';
-import { joinBus, leaveBus, listPeers, registerOrTouchPeer, resolvePeerTarget } from '../lib/peers.mjs';
+import { formatTimeAgo, joinBus, leaveBus, listPeers, registerOrTouchPeer, resolvePeerTarget } from '../lib/peers.mjs';
 
 function parseArgs(argv) {
   const positionals = [];
@@ -75,6 +76,7 @@ Usage:
   agy-peers leave <peer_or_alias> [--json]
   agy-peers send <to> <message> [--from <peer>] [--kind request|reply|fyi] [--thread <id>] [--reply-to <msg_id>] [--max-hops N] [--subject <s>] [--json]
   agy-peers reply <msg_id> <message> [--from <peer>] [--kind reply|fyi] [--json]
+  agy-peers cancel <msg_id> [--from <peer>] [--reason <r>] [--json]
   agy-peers inbox <peer_or_alias> [--unread] [--all] [--thread <id>] [--ack] [--json]
   agy-peers thread list [--status <s>] [--json]
   agy-peers thread show <thread_id> [--json]
@@ -84,7 +86,7 @@ Usage:
   agy-peers resume [--json]
   agy-peers daemon [--once] [--poll-ms N]
   agy-peers hook agy <session-start|pre-tool-use|pre-invocation|stop>
-  agy-peers hook claude <session-start|pre-tool-use|user-prompt-submit|stop>
+  agy-peers hook claude <session-start|pre-tool-use|post-tool-use|user-prompt-submit|stop>
 `);
 }
 
@@ -193,19 +195,23 @@ async function main() {
   const { db, paths } = openDb();
   try {
     if (cmd === 'peers') {
+      const now = Date.now();
       const peers = listPeers(db, {
         includeUnjoined: Boolean(flags.all),
         includeDead: Boolean(flags['include-dead']),
         runtime: flags.runtime || null,
         agentType: flags.type || null,
-      });
+      }).map((p) => ({
+        ...p,
+        last_active_ago: formatTimeAgo(p.last_heartbeat_at, now),
+      }));
       const res = { ok: true, count: peers.length, peers };
       output(res, asJson, (d) => {
         if (d.peers.length === 0) return 'No peers registered.';
         return d.peers
           .map(
             (p) =>
-              `@${p.alias}  [${p.runtime}/${p.agent_type}]  state=${p.run_state}  joined=${p.joined}  id=${p.peer_id}${p.purpose ? `  (${p.purpose})` : ''}`,
+              `@${p.alias}  [${p.runtime}/${p.agent_type}]  state=${p.run_state}  active=${p.last_active_ago}  joined=${p.joined}  id=${p.peer_id}${p.title ? `  title="${p.title}"` : ''}${p.purpose ? `  (${p.purpose})` : ''}`,
           )
           .join('\n');
       });
@@ -309,6 +315,27 @@ async function main() {
       });
       output(res, asJson, (d) =>
         d.ok ? `Replied ${d.msg_id} (thread=${d.thread_id}, hops=${d.hops})` : `Error: ${d.error}`,
+      );
+      process.exit(res.ok ? 0 : 1);
+    }
+
+    if (cmd === 'cancel') {
+      const msgId = positionals[1];
+      if (!msgId) {
+        output({ ok: false, error: 'usage: agy-peers cancel <msg_id>' }, asJson);
+        process.exit(1);
+      }
+      const peerId = flags.from ? resolveSender(db, flags.from) : null;
+      const res = cancelMessage(db, {
+        peerId,
+        msgId,
+        allowOperator: !flags.from,
+        reason: flags.reason || 'cancelled via CLI',
+      });
+      output(res, asJson, (d) =>
+        d.ok
+          ? `Cancelled ${d.msg_id} (refunded_hop=${Boolean(d.refunded_hop)})`
+          : `Error: ${d.error}${d.delivery_state ? ` (state=${d.delivery_state})` : ''}`,
       );
       process.exit(res.ok ? 0 : 1);
     }

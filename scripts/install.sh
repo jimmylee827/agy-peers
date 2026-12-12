@@ -73,7 +73,7 @@ echo "  4. AGY config:     $AGY_CONFIG (enable plugins.agy-peers + sidecars['agy
 echo "  5. Shared skill:   $CLAUDE_SKILL_DIR -> $REPO_DIR/skill (symlink to SSOT; mirrored to Antigravity automatically)"
 if [[ $WITH_CLAUDE -eq 1 ]]; then
   echo "  6. Claude MCP:     $CLAUDE_JSON (add mcpServers['agy-peers'])"
-  echo "  7. Claude hooks:   $CLAUDE_SETTINGS (add SessionStart, PreToolUse, UserPromptSubmit, Stop)"
+  echo "  7. Claude hooks:   $CLAUDE_SETTINGS (add SessionStart, PreToolUse, PostToolUse, UserPromptSubmit, Stop)"
 else
   echo "  6-7. Claude Code:  (skipped — pass --with-claude to configure ~/.claude.json & ~/.claude/settings.json)"
 fi
@@ -194,6 +194,10 @@ if [[ $WITH_CLAUDE -eq 1 ]]; then
   ensureHook("PreToolUse", {
     matcher: "mcp__agy-peers__.*",
     hooks: [{ type: "command", command: `${nodeBin} ${repo}/bin/agy-peers.mjs hook claude pre-tool-use`, timeout: 10 }]
+  });
+  ensureHook("PostToolUse", {
+    matcher: ".*",
+    hooks: [{ type: "command", command: `${nodeBin} ${repo}/bin/agy-peers.mjs hook claude post-tool-use`, timeout: 10 }]
   });
   ensureHook("UserPromptSubmit", {
     hooks: [{ type: "command", command: `${nodeBin} ${repo}/bin/agy-peers.mjs hook claude user-prompt-submit`, timeout: 10 }]

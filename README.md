@@ -10,9 +10,9 @@ Built with pure Node.js ESM (`>=22.5`, built-in `node:sqlite` WAL mode, zero ext
 ## Architecture
 
 - **CLI Core (`bin/agy-peers.mjs` + `lib/`):** Owns all SQLite WAL state transitions, HMAC caller attestation, `/btw` per-tab opt-in enforcement, hop budgets, rate limiting, dedupe, attachment spill, delivery lease claiming, and diagnostics (`--json` on every command).
-- **Thin MCP Server (`bin/agy-peers-mcp.mjs`):** Zero-dependency stdio JSON-RPC 2.0 server exposing 10 tools (`whoami`, `bus_join`, `bus_leave`, `register_peer`, `list_peers`, `send_peer`, `reply_peer`, `read_inbox`, `await_reply`, `thread_status`).
+- **Thin MCP Server (`bin/agy-peers-mcp.mjs`):** Zero-dependency stdio JSON-RPC 2.0 server exposing 11 tools (`whoami`, `bus_join`, `bus_leave`, `register_peer`, `list_peers`, `send_peer`, `reply_peer`, `cancel_message`, `read_inbox`, `await_reply`, `thread_status`).
 - **Official Antigravity Sidecar (`bin/agy-peers-daemon.mjs`):** 500ms atomic lease-claiming delivery loop + 30s peer reconciler. Wakes idle Antigravity App conversations as **agent messages** (`agentapi send-message`, never `--as-user`), falls back to Parent Relay for subagents if needed, wakes idle `agy` CLI conversations via `agy --conversation <id> --output-format json -p <envelope>`, and leaves Claude Code `hook_only` peers queued cleanly until active.
-- **Hooks (`lib/hooks/antigravity.mjs`, `lib/hooks/claude-code.mjs`):** Fast (<20ms), fail-open hooks for peer registration, HMAC caller attestation (`PreToolUse` overwrite / `updatedInput` + DB fallback), and fast-path atomic message injection (`PreInvocation`, `UserPromptSubmit`, `Stop`).
+- **Hooks (`lib/hooks/antigravity.mjs`, `lib/hooks/claude-code.mjs`):** Fast (<20ms), fail-open hooks for peer registration, HMAC caller attestation (`PreToolUse` overwrite / `updatedInput` + DB fallback), and fast-path atomic message injection (`PreInvocation`, `PostToolUse`, `UserPromptSubmit`, `Stop`).
 
 ## Safety & Invariants
 

@@ -55,6 +55,13 @@ test('CLI commands support --json end-to-end with full parity', () => {
     assert.equal(sent.exitCode, 0);
     assert.equal(sent.json.ok, true);
 
+    // Send and immediately cancel a mistaken message via CLI
+    const mistaken = runCli(['send', '@side', 'Mistaken ping', '--from', '@alpha', '--json'], env);
+    assert.equal(mistaken.exitCode, 0);
+    const cancelled = runCli(['cancel', mistaken.json.msg_id, '--json'], env);
+    assert.equal(cancelled.exitCode, 0);
+    assert.equal(cancelled.json.delivery_state, 'cancelled');
+
     const inbox = runCli(['inbox', '@side', '--unread', '--json'], env);
     assert.equal(inbox.exitCode, 0);
     assert.equal(inbox.json.count, 1);

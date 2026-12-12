@@ -286,7 +286,13 @@ test('agy-cli adapter passes -p immediately before prompt, strips ANTIGRAVITY_* 
         return;
       }
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ id: parsed.conversationId, state: { runState: 'RUN_STATE_IDLE' } }));
+      res.end(
+        JSON.stringify({
+          id: parsed.conversationId,
+          annotations: { title: 'Synced Conversation Title' },
+          state: { runState: 'RUN_STATE_IDLE' },
+        }),
+      );
     });
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -343,6 +349,13 @@ test('agy-cli adapter passes -p immediately before prompt, strips ANTIGRAVITY_* 
         alias: 'btw-reconcile',
         runState: 'idle',
       });
+      const pMain = registerOrTouchPeer(db, {
+        nativeId: 'real-id',
+        runtime: 'agy-app',
+        agentType: 'main',
+        alias: 'main-reconcile',
+        runState: 'running',
+      });
       await reconcilePeers(db, {
         adapters: {
           getConversation: (id) =>
@@ -352,6 +365,9 @@ test('agy-cli adapter passes -p immediately before prompt, strips ANTIGRAVITY_* 
       const updated = getPeer(db, p.peer_id);
       assert.equal(updated.agent_type, 'side_question');
       assert.equal(updated.run_state, 'idle');
+      const updatedMain = getPeer(db, pMain.peer_id);
+      assert.equal(updatedMain.run_state, 'idle');
+      assert.equal(updatedMain.title, 'Synced Conversation Title');
     } finally {
       db.close();
     }

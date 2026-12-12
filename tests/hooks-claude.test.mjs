@@ -62,7 +62,7 @@ test('Claude Code hooks register peer, attest PreToolUse (updatedInput + DB fall
     );
     assert.deepEqual(nonMatch, {});
 
-    // 3. UserPromptSubmit delivers queued message via additionalContext
+    // 3. UserPromptSubmit delivers queued message via additionalContext and seeds session title
     const agyMain = registerOrTouchPeer(db, { nativeId: 'm1', runtime: 'agy-app', alias: 'main-a', runState: 'idle' });
     const ccPeer = getPeer(db, 'claude:cc-sess-1');
     assert.equal(ccPeer.runtime, 'claude');
@@ -71,11 +71,32 @@ test('Claude Code hooks register peer, attest PreToolUse (updatedInput + DB fall
     sendMessage(db, paths, { fromPeerId: agyMain.peer_id, to: ccPeer.peer_id, message: 'Message for UserPromptSubmit' });
     const uOut = handleClaudeHookEvent(
       'user-prompt-submit',
-      { session_id: 'cc-sess-1', cwd: '/tmp/myrepo', prompt: 'continue' },
+      { session_id: 'cc-sess-1', cwd: '/tmp/myrepo', prompt: 'Investigate auth token refresh bug' },
       { overrideHome: tmp, now: now + 2000 },
     );
     assert.equal(uOut.hookSpecificOutput.hookEventName, 'UserPromptSubmit');
     assert.ok(uOut.hookSpecificOutput.additionalContext.includes('Message for UserPromptSubmit'));
+    assert.equal(getPeer(db, 'claude:cc-sess-1').title, 'Investigate auth token refresh bug');
+
+    // 3b. PostToolUse delivers high-priority auto-wake messages right after the current tool step
+    //     while leaving passive fyi messages queued until prompt boundary!
+    sendMessage(db, paths, { fromPeerId: agyMain.peer_id, to: ccPeer.peer_id, message: 'Passive mid-turn note', kind: 'fyi' });
+    const postFyi = handleClaudeHookEvent(
+      'post-tool-use',
+      { session_id: 'cc-sess-1', cwd: '/tmp/myrepo', tool_name: 'Bash' },
+      { overrideHome: tmp, now: now + 2200 },
+    );
+    assert.deepEqual(postFyi, {});
+
+    sendMessage(db, paths, { fromPeerId: agyMain.peer_id, to: ccPeer.peer_id, message: 'Urgent mid-turn request', kind: 'request' });
+    const postReq = handleClaudeHookEvent(
+      'post-tool-use',
+      { session_id: 'cc-sess-1', cwd: '/tmp/myrepo', tool_name: 'Bash' },
+      { overrideHome: tmp, now: now + 2500 },
+    );
+    assert.equal(postReq.hookSpecificOutput.hookEventName, 'PostToolUse');
+    assert.ok(postReq.hookSpecificOutput.additionalContext.includes('Urgent mid-turn request'));
+    assert.ok(!postReq.hookSpecificOutput.additionalContext.includes('Passive mid-turn note'));
 
     // 4. Stop blocks once for auto-wake, respects stop_hook_active, ignores passive fyi
     sendMessage(db, paths, { fromPeerId: agyMain.peer_id, to: ccPeer.peer_id, message: 'Passive FYI', kind: 'fyi' });

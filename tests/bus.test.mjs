@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   awaitReply,
+  cancelMessage,
   getThreadStatus,
   pauseBus,
   readInbox,
@@ -342,6 +343,76 @@ test('awaitReply returns replied message promptly and pending_async on timeout',
     // Inbox unread count for alice is now 0 since awaitReply acked it
     const inbox = readInbox(db, { peerId: a.peer_id, unreadOnly: true });
     assert.equal(inbox.count, 0);
+  } finally {
+    cleanup();
+  }
+});
+
+test('cancelMessage retracts queued messages atomically, refunds hop & wake slot, and rejects non-sender or already delivered', () => {
+  const { db, paths, cleanup } = makeHarness();
+  try {
+    const a = registerOrTouchPeer(db, { nativeId: 'a', runtime: 'agy-app', alias: 'alice', runState: 'idle' });
+    const b = registerOrTouchPeer(db, { nativeId: 'b', runtime: 'agy-app', alias: 'bob', runState: 'idle' });
+
+    const m1 = sendMessage(db, paths, { fromPeerId: a.peer_id, to: '@bob', message: 'Wrong peer!', maxHops: 1 });
+    assert.equal(m1.ok, true);
+    assert.equal(m1.thread_status, 'budget_exhausted');
+
+    // Recipient cannot cancel sender's message
+    const wrongCaller = cancelMessage(db, { peerId: b.peer_id, msgId: m1.msg_id });
+    assert.equal(wrongCaller.ok, false);
+    assert.equal(wrongCaller.error, 'not_sender');
+
+    // Sender cancels queued message -> refunds hop and reopens thread
+    const cancelled = cancelMessage(db, { peerId: a.peer_id, msgId: m1.msg_id });
+    assert.equal(cancelled.ok, true);
+    assert.equal(cancelled.delivery_state, 'cancelled');
+    assert.equal(cancelled.refunded_hop, true);
+
+    const ts = getThreadStatus(db, { threadId: m1.thread_id });
+    assert.equal(ts.thread.hop_count, 0);
+    assert.equal(ts.thread.status, 'open');
+
+    // Cancelled message does not appear in unread inbox
+    assert.equal(readInbox(db, { peerId: b.peer_id, unreadOnly: true }).count, 0);
+
+    // Re-sending the exact same text within 60s succeeds (not blocked by dedupe of cancelled msg)
+    const m2 = sendMessage(db, paths, { fromPeerId: a.peer_id, to: '@bob', message: 'Wrong peer!', threadId: m1.thread_id });
+    assert.equal(m2.ok, true);
+    assert.equal(m2.deduplicated, false);
+
+    // Once delivered, cancel returns already_delivered honestly
+    db.prepare("UPDATE messages SET delivery_state = 'delivered_hook' WHERE msg_id = ?").run(m2.msg_id);
+    const tooLate = cancelMessage(db, { peerId: a.peer_id, msgId: m2.msg_id });
+    assert.equal(tooLate.ok, false);
+    assert.equal(tooLate.error, 'already_delivered');
+    assert.equal(tooLate.delivery_state, 'delivered_hook');
+  } finally {
+    cleanup();
+  }
+});
+
+test('replyMessage promotes first reply to an unanswered request from fyi to waking reply, while reply-to-reply fyi stays passive', () => {
+  const { db, paths, cleanup } = makeHarness();
+  try {
+    const a = registerOrTouchPeer(db, { nativeId: 'a', runtime: 'agy-app', alias: 'alice', runState: 'idle' });
+    const b = registerOrTouchPeer(db, { nativeId: 'b', runtime: 'claude', alias: 'claude-b', runState: 'running' });
+
+    const req = sendMessage(db, paths, { fromPeerId: a.peer_id, to: '@claude-b', message: 'Ping!', kind: 'request' });
+    assert.equal(req.ok, true);
+
+    // Claude replies with kind="fyi" to an unanswered request -> auto-promoted to waking reply!
+    const rep1 = replyMessage(db, paths, { fromPeerId: b.peer_id, msgId: req.msg_id, message: 'Hi back!', kind: 'fyi' });
+    assert.equal(rep1.ok, true);
+    assert.equal(rep1.kind, 'reply');
+    assert.equal(rep1.wake_policy, 'auto');
+    assert.equal(rep1.promoted_from_fyi, true);
+
+    // Replying with kind="fyi" to a reply stays passive (anti-loop preserved)
+    const rep2 = replyMessage(db, paths, { fromPeerId: a.peer_id, msgId: rep1.msg_id, message: 'Noted', kind: 'fyi' });
+    assert.equal(rep2.ok, true);
+    assert.equal(rep2.kind, 'fyi');
+    assert.equal(rep2.wake_policy, 'passive');
   } finally {
     cleanup();
   }

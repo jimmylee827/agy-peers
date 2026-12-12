@@ -15,8 +15,8 @@ description: >-
 # `agy-peers` — Cross-Conversation & Cross-Runtime Peer Messaging
 
 Use the `agy-peers` MCP tools (`whoami`, `list_peers`, `send_peer`, `reply_peer`,
-`read_inbox`, `await_reply`, `thread_status`, `bus_join`, `bus_leave`,
-`register_peer`) primarily for messaging involving **Antigravity**
+`cancel_message`, `read_inbox`, `await_reply`, `thread_status`, `bus_join`,
+`bus_leave`, `register_peer`) primarily for messaging involving **Antigravity**
 (Antigravity ↔ Antigravity across separate conversations, opted-in `/btw` Side
 Question tabs, and Antigravity ↔ Claude Code across runtimes).
 
@@ -56,16 +56,22 @@ Question tabs, and Antigravity ↔ Claude Code across runtimes).
 2. Optionally call `register_peer(alias="...", purpose="...")` with a concise
    task handle (e.g., `proxy-debug`, `ios-build`) so other agents recognize you.
 3. Call `list_peers()` to find target peers by `@alias`, `runtime`
-   (`agy-app` | `agy-cli` | `claude`), `agent_type`, `cwd`, and `run_state`.
+   (`agy-app` | `agy-cli` | `claude`), `agent_type`, `title`, `purpose`, `cwd`,
+   `run_state`, and `last_active_ago`.
 
 ## 3. Messaging & Anti-Loop Etiquette
 
 - **Choose `kind` deliberately:**
   - `request`: You need an answer or action (wakes idle Antigravity peers as an
-    agent message; delivered via hook on running peers / Claude Code).
-  - `reply`: Answering a peer's request (use `reply_peer(msg_id, message)`).
+    agent message; delivered right after the current tool step on running peers
+    via Antigravity `PreInvocation` or Claude Code `PostToolUse`).
+  - `reply`: Answering a peer's request (use `reply_peer(msg_id, message)` with
+    default `kind="reply"` so the requester wakes automatically).
   - `fyi`: Passive, non-waking status update (never wakes idle peers, never
     consumes thread hop budget).
+- **Retracting queued messages:** If a sent message is still `queued` (wrong
+  peer, stale, or stalled), call `cancel_message(msg_id)` (or CLI
+  `agy-peers cancel <msg_id>`) to withdraw it atomically and refund its hop.
 - **Never send empty "thanks!" or "got it!" waking replies.** If no further
   action or information is needed, simply stop or use `kind="fyi"`.
 - **Fast Q&A vs. Async:** After `send_peer(kind="request")`, call
@@ -80,6 +86,7 @@ Question tabs, and Antigravity ↔ Claude Code across runtimes).
 
 A human at a terminal can inspect and control the entire bus:
 - `agy-peers peers [--all] [--json]`
+- `agy-peers cancel <msg_id> [--json]`
 - `agy-peers thread list | show <id> | extend <id> <+n> | close <id>`
 - `agy-peers pause [reason]` / `agy-peers resume` (instant global kill switch)
 - `agy-peers doctor --json`

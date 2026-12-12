@@ -100,7 +100,7 @@ test('MCP stdio server exposes all 10 tools, enforces HMAC attestation, /btw bus
     assert.equal(init.result.serverInfo.name, 'agy-peers');
 
     const list = await client.request('tools/list');
-    assert.equal(list.result.tools.length, 10);
+    assert.equal(list.result.tools.length, 11);
 
     // 2. Unattested call MUST be rejected
     const unauth = await client.callTool('whoami', {});
@@ -138,10 +138,26 @@ test('MCP stdio server exposes all 10 tools, enforces HMAC attestation, /btw bus
     assert.equal(joined.isError, false);
     assert.equal(joined.data.peer.joined, true);
 
-    // 7. list_peers now includes @side-b and @claude-c
+    // 7. list_peers now includes @side-b and @claude-c with recency timestamps
     const peers = await client.callTool('list_peers', { _attest: sign(mainA.peer_id, 'list_peers') });
     assert.equal(peers.isError, false);
     assert.equal(peers.data.count, 3);
+    assert.ok(typeof peers.data.peers[0].last_heartbeat_at === 'number');
+    assert.ok(typeof peers.data.peers[0].last_active_ago === 'string');
+
+    // 7b. cancel_message withdraws a queued message cleanly
+    const toCancel = await client.callTool('send_peer', {
+      to: '@claude-c',
+      message: 'Oops wrong peer',
+      _attest: sign(mainA.peer_id, 'send_peer'),
+    });
+    assert.equal(toCancel.isError, false);
+    const cancelled = await client.callTool('cancel_message', {
+      msg_id: toCancel.data.msg_id,
+      _attest: sign(mainA.peer_id, 'cancel_message'),
+    });
+    assert.equal(cancelled.isError, false);
+    assert.equal(cancelled.data.delivery_state, 'cancelled');
 
     // 8. 2-way threaded Q&A between /btw and Claude Code (using DB fallback attestation for Claude!)
     const sent = await client.callTool('send_peer', {

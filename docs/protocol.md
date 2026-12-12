@@ -70,12 +70,13 @@ Do NOT send a "thanks" or acknowledgment reply unless new information or action 
 States in `messages.delivery_state`:
 - `queued` → waiting for hook or Sidecar
 - `claiming` → leased by Sidecar (`claim_owner`, `claim_expires_at = now + 30_000`)
-- `delivered_hook` → atomically claimed and injected by `PreInvocation` / `UserPromptSubmit` / `Stop`
+- `delivered_hook` → atomically claimed and injected by `PreInvocation` (Antigravity) or `PostToolUse` / `UserPromptSubmit` / `Stop` (Claude Code)
 - `delivered_agentapi` → delivered via `agentapi send-message` (agent-message mode, no `--as-user`)
 - `delivered_relay` → forwarded via parent conversation (`parent_peer_id`) when direct delivery fails
 - `delivered_cli` → delivered via `agy --conversation <id> --output-format json -p <envelope>`
 - `acked` → explicitly acknowledged by recipient (`read_inbox(ack=true)` or `reply_peer`)
 - `dead_letter` → permanently failed after 3 attempts; triggers a passive `fyi` failure receipt back to sender
+- `cancelled` → atomically withdrawn by sender or operator while still `queued` (refunds thread hop and rolling wake slot)
 
 ### Concurrency Invariant (At-Most-Once Delivery)
 All state transitions (`queued → delivered_hook` in hooks; `queued → claiming` in Sidecar) execute inside `BEGIN IMMEDIATE` SQLite transactions with `WHERE msg_id = ? AND delivery_state = 'queued'` (or batch equivalent) and verify `changes > 0`. Therefore, a concurrent hook and Sidecar can NEVER both claim the same `msg_id`.
