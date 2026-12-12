@@ -219,7 +219,17 @@ test('Antigravity PreInvocation and Stop hooks inject queued messages once and e
     const pre2 = handleAgyHookEvent('pre-invocation', { conversationId: 'b', rootConversationId: 'b' }, { overrideHome: tmp });
     assert.deepEqual(pre2, {});
 
-    // Queue passive fyi -> Stop hook MUST NOT continue!
+    // Stop catches the unanswered mid-turn request ONCE so deferred requests are never silently dropped
+    const stopRemind = handleAgyHookEvent(
+      'stop',
+      { conversationId: 'b', rootConversationId: 'b', fullyIdle: true, continuationActive: false, terminationReason: 'NO_TOOL_CALL' },
+      { overrideHome: tmp },
+    );
+    assert.equal(stopRemind.decision, 'continue');
+    assert.ok(stopRemind.reason.includes('unanswered peer request'));
+    assert.ok(stopRemind.reason.includes('First ping'));
+
+    // Next Stop does NOT remind again (max 1 reminder) and ignores passive fyi!
     sendMessage(db, paths, { fromPeerId: a.peer_id, to: '@beta', message: 'FYI only', kind: 'fyi' });
     const stopFyi = handleAgyHookEvent(
       'stop',

@@ -102,12 +102,24 @@ test('Claude Code hooks register peer, attest PreToolUse (updatedInput + DB fall
     assert.ok(!postReq.hookSpecificOutput.additionalContext.includes('Passive mid-turn note'));
     assert.equal(postReq.systemMessage, undefined); // Option A: no PostToolUse:<Tool> says: prefix!
 
-    // 4. Stop blocks once for auto-wake, respects stop_hook_active, ignores passive fyi
+    // 4. Stop catches unanswered mid-turn PostToolUse requests ONCE (never silently dropped!),
+    //    then allows stop on subsequent check and ignores passive fyi
     sendMessage(db, paths, { fromPeerId: agyMain.peer_id, to: ccPeer.peer_id, message: 'Passive FYI', kind: 'fyi' });
-    const stopFyi = handleClaudeHookEvent(
+    const stopRemind = handleClaudeHookEvent(
       'stop',
       { session_id: 'cc-sess-1', stop_hook_active: false },
       { overrideHome: tmp, now: now + 3000 },
+    );
+    assert.equal(stopRemind.decision, 'block');
+    assert.ok(stopRemind.reason.includes('unanswered peer request'));
+    assert.ok(stopRemind.reason.includes('Urgent mid-turn request'));
+    assert.equal(stopRemind.systemMessage, undefined);
+
+    // Second Stop does NOT loop and ignores Passive FYI!
+    const stopFyi = handleClaudeHookEvent(
+      'stop',
+      { session_id: 'cc-sess-1', stop_hook_active: false },
+      { overrideHome: tmp, now: now + 3500 },
     );
     assert.deepEqual(stopFyi, {});
 
