@@ -1,0 +1,5 @@
+{
+  "name": "agy-peers",
+  "displayName": "AGY Peers",
+  "description": "Local cross-conversation and cross-runtime peer messaging bus for Antigravity App, Antigravity CLI, and Claude Code."
+}

@@ -1,0 +1,151 @@
+#!/usr/bin/env node
+/**
+ * Probe 0.1a-2 & 0.1b-2 & 0.1c (initialized Main + Running Main + Subagent):
+ * Tests agentapi send-message (without --as-user) on:
+ * - An initialized Antigravity App Main conversation (created WITH an initial prompt, then idle)
+ * - Same Main conversation while RUNNING
+ * - Also checks --as-user error when called from non-sidecar shell (expected per docs)
+ */
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const AGENTAPI = path.join(os.homedir(), '.gemini/antigravity/bin/agentapi');
+const LS_ADDR = process.env.ANTIGRAVITY_LS_ADDRESS;
+const CSRF = process.env.ANTIGRAVITY_CSRF_TOKEN;
+const PROJECT_ID = process.env.ANTIGRAVITY_PROJECT_ID;
+
+async function cs(method, body = {}) {
+  const res = await fetch(`http://${LS_ADDR}/product.v1.ConversationService/${method}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Connect-Protocol-Version': '1',
+      'x-antigravity-csrf-token': CSRF,
+    },
+    body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch {}
+  return { status: res.status, ok: res.ok, json, raw: text };
+}
+
+function runAgentApi(args) {
+  try {
+    const stdout = execFileSync(AGENTAPI, args, {
+      encoding: 'utf8',
+      timeout: 30_000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return { exitCode: 0, stdout, stderr: '' };
+  } catch (err) {
+    return {
+      exitCode: err.status ?? -1,
+      stdout: err.stdout?.toString?.('utf8') ?? '',
+      stderr: err.stderr?.toString?.('utf8') ?? err.message,
+    };
+  }
+}
+
+async function waitForState(convId, targetStates, timeoutMs = 45_000) {
+  const start = Date.now();
+  const seen = [];
+  while (Date.now() - start < timeoutMs) {
+    const r = await cs('GetConversation', { conversationId: convId });
+    const st = r.json?.state?.runState;
+    if (seen[seen.length - 1] !== st) seen.push(st);
+    if (targetStates.includes(st)) {
+      return { matched: st, seen, conv: r.json, elapsedMs: Date.now() - start };
+    }
+    await new Promise((r) => setTimeout(r, 350));
+  }
+  const final = await cs('GetConversation', { conversationId: convId });
+  return { matched: null, seen, conv: final.json, elapsedMs: Date.now() - start };
+}
+
+const results = { timestamp: new Date().toISOString() };
+const createdIds = [];
+
+try {
+  // Create WITH initial prompt so it runs Turn 1 and becomes idle
+  const createA = await cs('CreateConversation', {
+    projectId: PROJECT_ID,
+    title: '[agy-peers probe 0.1a2] initialized main',
+    model: 'flash_lite',
+    tags: ['agy-peers-probe'],
+    prompt: [{ text: 'Reply with only: INIT_OK' }],
+  });
+  const idA = createA.json?.conversation?.id;
+  results.createA = { ok: createA.ok, id: idA, initialState: createA.json?.conversation?.state };
+  if (idA) {
+    createdIds.push(idA);
+    // Wait for Turn 1 to finish
+    await new Promise((r) => setTimeout(r, 1500));
+    results.afterTurn1Idle = await waitForState(idA, ['RUN_STATE_IDLE'], 45_000);
+    const tPath = path.join(
+      process.env.ANTIGRAVITY_APP_DATA_DIR || path.join(process.env.HOME, '.gemini/antigravity'),
+      'brain',
+      idA,
+      '.system_generated/logs/transcript.jsonl',
+    );
+    const linesBefore = fs.existsSync(tPath) ? fs.readFileSync(tPath, 'utf8').trim().split('\n') : [];
+    results.transcriptBeforeCount = linesBefore.length;
+    results.transcriptBefore = linesBefore;
+
+    // Now send agent message (NO --as-user) while IDLE!
+    results.sendIdleAgentMsg = runAgentApi([
+      'send-message',
+      '--title=[agy-peers] From @probe',
+      idA,
+      'Reply with only: WAKE_AGENT_MSG_OK',
+    ]);
+    // Wait a moment and check if it goes RUNNING and then IDLE
+    results.wakeRunning = await waitForState(idA, ['RUN_STATE_RUNNING'], 10_000);
+    results.wakeIdle = await waitForState(idA, ['RUN_STATE_IDLE'], 45_000);
+    await new Promise((r) => setTimeout(r, 800));
+    const linesAfter = fs.existsSync(tPath) ? fs.readFileSync(tPath, 'utf8').trim().split('\n') : [];
+    results.transcriptAfterCount = linesAfter.length;
+    results.transcriptAfterNew = linesAfter.slice(linesBefore.length);
+
+    // Now test Probe 0.1b: send while RUNNING!
+    results.kickoffSend = runAgentApi([
+      'send-message',
+      '--title=[agy-peers] Kickoff',
+      idA,
+      'Use run_command to run `sleep 5 && echo SLEPT_5`, then reply KICKOFF_DONE.',
+    ]);
+    const running = await waitForState(idA, ['RUN_STATE_RUNNING'], 12_000);
+    results.runningCheck = running;
+    if (running.matched === 'RUN_STATE_RUNNING') {
+      await new Promise((r) => setTimeout(r, 1200));
+      results.sendWhileRunning = runAgentApi([
+        'send-message',
+        '--title=[agy-peers] MidRun',
+        idA,
+        'Second message sent while running. Reply MIDRUN_RECEIVED.',
+      ]);
+      results.afterRunningIdle = await waitForState(idA, ['RUN_STATE_IDLE'], 60_000);
+      await new Promise((r) => setTimeout(r, 1000));
+      const linesFinal = fs.existsSync(tPath) ? fs.readFileSync(tPath, 'utf8').trim().split('\n') : [];
+      results.transcriptFinalNew = linesFinal.slice(linesAfter.length);
+    }
+
+    // Also test --as-user from non-sidecar shell just to record exact error message
+    results.asUserFromShell = runAgentApi([
+      'send-message',
+      '--as-user',
+      idA,
+      'Test --as-user from agent shell',
+    ]);
+  }
+} finally {
+  results.cleanup = [];
+  for (const id of createdIds) {
+    const del = await cs('DeleteConversation', { conversationId: id });
+    results.cleanup.push({ id, ok: del.ok, status: del.status });
+  }
+}
+
+console.log(JSON.stringify(results, null, 2));

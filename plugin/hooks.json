@@ -1,0 +1,37 @@
+{
+  "agy-peers": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "{{NODE_BIN}} {{REPO_DIR}}/bin/agy-peers.mjs hook agy session-start",
+        "timeout": 10
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "{{NODE_BIN}} {{REPO_DIR}}/bin/agy-peers.mjs hook agy pre-invocation",
+        "timeout": 10
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "mcp_.*|call_mcp_tool",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "{{NODE_BIN}} {{REPO_DIR}}/bin/agy-peers.mjs hook agy pre-tool-use",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "{{NODE_BIN}} {{REPO_DIR}}/bin/agy-peers.mjs hook agy stop",
+        "timeout": 10
+      }
+    ]
+  }
+}

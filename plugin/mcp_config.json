@@ -1,0 +1,23 @@
+{
+  "mcpServers": {
+    "agy-peers": {
+      "command": "{{NODE_BIN}}",
+      "args": [
+        "{{REPO_DIR}}/bin/agy-peers-mcp.mjs"
+      ],
+      "timeoutSeconds": 300,
+      "tools": {
+        "whoami": { "eager": true },
+        "bus_join": { "eager": true },
+        "bus_leave": { "eager": true },
+        "register_peer": { "eager": true },
+        "list_peers": { "eager": true },
+        "send_peer": { "eager": true },
+        "reply_peer": { "eager": true },
+        "read_inbox": { "eager": true },
+        "await_reply": { "eager": true },
+        "thread_status": { "eager": true }
+      }
+    }
+  }
+}

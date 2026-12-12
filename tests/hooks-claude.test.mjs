@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { consumeAttestationFallback, ensureHmacKey, verifyAttestation } from '../lib/auth.mjs';
+import { sendMessage } from '../lib/bus.mjs';
+import { openDb } from '../lib/db.mjs';
+import { handleClaudeHookEvent } from '../lib/hooks/claude-code.mjs';
+import { getPeer, registerOrTouchPeer } from '../lib/peers.mjs';
+
+test('Claude Code hooks register peer, attest PreToolUse (updatedInput + DB fallback), and deliver on UserPromptSubmit & Stop', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-peers-hook-cc-'));
+  try {
+    const now = 1_700_000_000_000;
+
+    // 1. SessionStart
+    const sOut = handleClaudeHookEvent(
+      'session-start',
+      { session_id: 'cc-sess-1', cwd: '/tmp/myrepo', hook_event_name: 'SessionStart', source: 'startup' },
+      { overrideHome: tmp, now },
+    );
+    assert.deepEqual(sOut, {});
+
+    // 2. PreToolUse for mcp__agy-peers__send_peer
+    const pOut = handleClaudeHookEvent(
+      'pre-tool-use',
+      {
+        session_id: 'cc-sess-1',
+        cwd: '/tmp/myrepo',
+        tool_name: 'mcp__agy-peers__send_peer',
+        tool_use_id: 'toolu_123',
+        tool_input: { to: '@main-a', message: 'Hello from Claude' },
+      },
+      { overrideHome: tmp, now },
+    );
+    assert.equal(pOut.hookSpecificOutput.hookEventName, 'PreToolUse');
+    assert.equal(pOut.hookSpecificOutput.permissionDecision, 'allow');
+    assert.equal(pOut.hookSpecificOutput.updatedInput.to, '@main-a');
+    assert.ok(pOut.hookSpecificOutput.updatedInput._attest);
+
+    const key = ensureHmacKey(path.join(tmp, 'hmac.key'));
+    const verified = verifyAttestation(
+      pOut.hookSpecificOutput.updatedInput._attest,
+      { expectedTool: 'send_peer', now: now + 1000 },
+      key,
+    );
+    assert.equal(verified.ok, true);
+    assert.equal(verified.payload.peer_id, 'claude:cc-sess-1');
+
+    // Fallback DB attestation also exists
+    const { db, paths } = openDb(tmp);
+    const fb = consumeAttestationFallback(db, { toolName: 'send_peer', now: now + 1000 });
+    assert.equal(fb.ok, true);
+    assert.equal(fb.payload.peer_id, 'claude:cc-sess-1');
+
+    // Non-matching Claude tool returns {}
+    const nonMatch = handleClaudeHookEvent(
+      'pre-tool-use',
+      { session_id: 'cc-sess-1', tool_name: 'Bash', tool_input: { command: 'ls' } },
+      { overrideHome: tmp, now },
+    );
+    assert.deepEqual(nonMatch, {});
+
+    // 3. UserPromptSubmit delivers queued message via additionalContext
+    const agyMain = registerOrTouchPeer(db, { nativeId: 'm1', runtime: 'agy-app', alias: 'main-a', runState: 'idle' });
+    const ccPeer = getPeer(db, 'claude:cc-sess-1');
+    assert.equal(ccPeer.runtime, 'claude');
+    assert.equal(ccPeer.wake_capability, 'hook_only');
+
+    sendMessage(db, paths, { fromPeerId: agyMain.peer_id, to: ccPeer.peer_id, message: 'Message for UserPromptSubmit' });
+    const uOut = handleClaudeHookEvent(
+      'user-prompt-submit',
+      { session_id: 'cc-sess-1', cwd: '/tmp/myrepo', prompt: 'continue' },
+      { overrideHome: tmp, now: now + 2000 },
+    );
+    assert.equal(uOut.hookSpecificOutput.hookEventName, 'UserPromptSubmit');
+    assert.ok(uOut.hookSpecificOutput.additionalContext.includes('Message for UserPromptSubmit'));
+
+    // 4. Stop blocks once for auto-wake, respects stop_hook_active, ignores passive fyi
+    sendMessage(db, paths, { fromPeerId: agyMain.peer_id, to: ccPeer.peer_id, message: 'Passive FYI', kind: 'fyi' });
+    const stopFyi = handleClaudeHookEvent(
+      'stop',
+      { session_id: 'cc-sess-1', stop_hook_active: false },
+      { overrideHome: tmp, now: now + 3000 },
+    );
+    assert.deepEqual(stopFyi, {});
+
+    sendMessage(db, paths, { fromPeerId: agyMain.peer_id, to: ccPeer.peer_id, message: 'Auto-wake on stop' });
+    const stopGuarded = handleClaudeHookEvent(
+      'stop',
+      { session_id: 'cc-sess-1', stop_hook_active: true },
+      { overrideHome: tmp, now: now + 4000 },
+    );
+    assert.deepEqual(stopGuarded, {});
+
+    const stopBlock = handleClaudeHookEvent(
+      'stop',
+      { session_id: 'cc-sess-1', stop_hook_active: false },
+      { overrideHome: tmp, now: now + 5000 },
+    );
+    assert.equal(stopBlock.decision, 'block');
+    assert.ok(stopBlock.reason.includes('Auto-wake on stop'));
+
+    db.close();
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

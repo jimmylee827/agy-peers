@@ -1,0 +1,9 @@
+{
+  "display_name": "AGY Peers Delivery",
+  "description": "Local Sidecar delivery and peer reconciler daemon for the agy-peers cross-conversation messaging bus.",
+  "command": "{{NODE_BIN}}",
+  "args": [
+    "{{REPO_DIR}}/bin/agy-peers-daemon.mjs"
+  ],
+  "restart_policy": "always"
+}
