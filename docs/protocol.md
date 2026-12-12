@@ -74,12 +74,19 @@ States in `messages.delivery_state`:
 - `delivered_agentapi` → delivered via `agentapi send-message` (agent-message mode, no `--as-user`)
 - `delivered_relay` → forwarded via parent conversation (`parent_peer_id`) when direct delivery fails
 - `delivered_cli` → delivered via `agy --conversation <id> --output-format json -p <envelope>`
+- `delivered_channel` → atomically claimed and pushed over stdio by `agy-peers-mcp` via official `notifications/claude/channel` to a channel-enabled Claude Code CLI session
 - `acked` → explicitly acknowledged by recipient (`read_inbox(ack=true)` or `reply_peer`)
 - `dead_letter` → permanently failed after 3 attempts; triggers a passive `fyi` failure receipt back to sender
 - `cancelled` → atomically withdrawn by sender or operator while still `queued` (refunds thread hop and rolling wake slot)
 
+### Claude Code Channel Push-Wake (`claude/channel`)
+- `agy-peers-mcp` activates official `capabilities.experimental["claude/channel"] = {}` **only** when launched under a Claude Code CLI process with `--dangerously-load-development-channels` or `--channels` referencing `agy-peers` (or explicit `AGY_PEERS_CLAUDE_CHANNEL=1`). Non-channel clients (Antigravity, Claude Code VS Code tabs, un-flagged CLI) never advertise or emit channel notifications so messages are never silently dropped.
+- Per-session binding maps the enclosing `claude` host PID (`channel_bindings.host_pid`) to the active `claude:<session_id>` (updated by Claude hooks, so `/clear` and `/resume` rebind automatically, and reaped by `reconcilePeers` if a host PID dies unexpectedly).
+- While active, the peer's `wake_capability` is upgraded to `claude_channel` (`delivery_plan: "claude_channel_push"`); on clean MCP shutdown or host exit it reverts to `hook_only` so hooks take over seamlessly.
+- All `notifications/claude/channel` `params.meta` keys strictly match `/^[a-zA-Z_][a-zA-Z0-9_]*$/` with string values.
+
 ### Concurrency Invariant (At-Most-Once Delivery)
-All state transitions (`queued → delivered_hook` in hooks; `queued → claiming` in Sidecar) execute inside `BEGIN IMMEDIATE` SQLite transactions with `WHERE msg_id = ? AND delivery_state = 'queued'` (or batch equivalent) and verify `changes > 0`. Therefore, a concurrent hook and Sidecar can NEVER both claim the same `msg_id`.
+All state transitions (`queued → delivered_hook` in hooks; `queued → delivered_channel` in MCP channel push; `queued → claiming` in Sidecar) execute inside `BEGIN IMMEDIATE` SQLite transactions with `WHERE msg_id = ? AND delivery_state = 'queued'` (or batch equivalent) and verify `changes > 0`. Therefore, concurrent hooks, channel push, and Sidecar can NEVER double-deliver the same `msg_id`.
 
 ### Anti-Loop & Kill-Switch Invariants
 1. **Kill switch:** `~/.agy-peers/PAUSED` file OR `controls.paused = '1'` immediately halts all sends, hook deliveries, Stop continuations, and Sidecar wakes.

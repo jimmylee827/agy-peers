@@ -76,12 +76,22 @@ Question tabs, and Antigravity ↔ Claude Code across runtimes).
 ## 3. Messaging, Visible Echo & Anti-Loop Etiquette
 
 - **Clean visibility & replying in Claude Code:** When you are a Claude Code
-  agent receiving an incoming `<peer_message>` (from the user's own local
-  `agy-peers` bus), output one short Markdown quote showing the sender and
-  incoming text (`> **Peer message from @alias:** ...`) **and** call
-  `reply_peer(msg_id, message)` when `expect_reply="true"`. Never silently
-  dismiss an unanswered `request` with `read_inbox(ack=true)` (if a requested
-  action needs user confirmation first, reply via `reply_peer` saying so).
+  agent receiving an incoming `<peer_message>` or `<channel source="agy-peers">`
+  notification (from the user's own local `agy-peers` bus), output one short
+  Markdown quote showing the sender and incoming text (`> **Peer message from
+  @alias:** ...`) **and** call `reply_peer(msg_id, message)` when
+  `expect_reply="true"`. Never silently dismiss an unanswered `request` with
+  `read_inbox(ack=true)` (if a requested action needs user confirmation first,
+  reply via `reply_peer` saying so).
+
+- **Claude Code idle wake vs. hook-only:**
+  - Claude Code CLI sessions launched with
+    `claude --dangerously-load-development-channels server:agy-peers` have
+    `wake_capability: "claude_channel"` and wake automatically while idle via
+    official `notifications/claude/channel`.
+  - Claude Code VS Code tabs or un-flagged CLI sessions have
+    `wake_capability: "hook_only"` (`delivery_plan: "queued_until_active"`) —
+    messages deliver mid-turn on `PostToolUse` or on the next user turn.
 
 - **Choose `kind` deliberately:**
   - `request`: You need an answer or action (wakes idle Antigravity peers as an

@@ -3,11 +3,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { findAncestorClaudeProcess, isClaudeChannelCommand } from '../lib/adapters/claude-code.mjs';
 import { consumeAttestationFallback, ensureHmacKey, verifyAttestation } from '../lib/auth.mjs';
 import { sendMessage } from '../lib/bus.mjs';
 import { openDb } from '../lib/db.mjs';
 import { handleClaudeHookEvent } from '../lib/hooks/claude-code.mjs';
-import { getPeer, registerOrTouchPeer } from '../lib/peers.mjs';
+import { getPeer, lookupChannelBinding, registerOrTouchPeer, setPeerWakeCapability } from '../lib/peers.mjs';
 
 test('Claude Code hooks register peer, attest PreToolUse (updatedInput + DB fallback), and deliver on UserPromptSubmit & Stop', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-peers-hook-cc-'));
@@ -151,6 +152,82 @@ test('Claude Code hooks register peer, attest PreToolUse (updatedInput + DB fall
     assert.equal(getPeer(db, 'claude:cc-sess-1').run_state, 'dead');
 
     db.close();
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Claude process-tree channel flag detection and hook binding preservation', () => {
+  assert.equal(
+    isClaudeChannelCommand('/usr/local/bin/claude --dangerously-load-development-channels server:agy-peers'),
+    true,
+  );
+  assert.equal(
+    isClaudeChannelCommand('claude --dangerously-load-development-channels=server:foo,server:agy-peers'),
+    true,
+  );
+  assert.equal(
+    isClaudeChannelCommand('claude --channels server:other server:agy-peers'),
+    true,
+  );
+  assert.equal(
+    isClaudeChannelCommand('claude --channels plugin:agy-peers@local'),
+    true,
+  );
+  assert.equal(
+    isClaudeChannelCommand('claude --dangerously-load-development-channels server:other'),
+    false,
+  );
+  assert.equal(isClaudeChannelCommand('/usr/local/bin/claude --output-format stream-json'), false);
+
+  // Ancestor walk skips agy-peers scripts and finds enclosing claude process
+  const procTable = {
+    300: { pid: 300, ppid: 200, command: 'node /opt/agy-peers/bin/agy-peers.mjs hook claude session-start' },
+    200: { pid: 200, ppid: 100, command: '/bin/sh -c agy-peers hook claude session-start' },
+    100: { pid: 100, ppid: 1, command: '/Users/dev/.local/bin/claude --dangerously-load-development-channels server:agy-peers' },
+  };
+  const found = findAncestorClaudeProcess({
+    startPid: 300,
+    readProcessInfo: (pid) => procTable[pid] || null,
+  });
+  assert.equal(found?.pid, 100);
+  assert.equal(isClaudeChannelCommand(found?.command), true);
+
+  // Hooks record host_pid binding and preserve wake_capability = 'claude_channel'
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-peers-hook-chan-'));
+  try {
+    const now = 1_700_000_000_000;
+    handleClaudeHookEvent(
+      'session-start',
+      { session_id: 'cc-chan-h1', cwd: '/tmp/myrepo' },
+      { overrideHome: tmp, now, hostPid: 7777 },
+    );
+
+    const { db } = openDb(tmp);
+    try {
+      assert.equal(lookupChannelBinding(db, 7777)?.peer_id, 'claude:cc-chan-h1');
+      setPeerWakeCapability(db, 'claude:cc-chan-h1', 'claude_channel', { now });
+
+      // Subsequent UserPromptSubmit hook must NOT overwrite claude_channel back to hook_only
+      handleClaudeHookEvent(
+        'user-prompt-submit',
+        { session_id: 'cc-chan-h1', cwd: '/tmp/myrepo', prompt: 'Work on feature' },
+        { overrideHome: tmp, now: now + 1000, hostPid: 7777 },
+      );
+      assert.equal(getPeer(db, 'claude:cc-chan-h1').wake_capability, 'claude_channel');
+
+      // SessionEnd cleans up binding and reverts wake_capability
+      handleClaudeHookEvent(
+        'session-end',
+        { session_id: 'cc-chan-h1', cwd: '/tmp/myrepo' },
+        { overrideHome: tmp, now: now + 2000, hostPid: 7777 },
+      );
+      assert.equal(lookupChannelBinding(db, 7777), null);
+      assert.equal(getPeer(db, 'claude:cc-chan-h1').wake_capability, 'hook_only');
+      assert.equal(getPeer(db, 'claude:cc-chan-h1').run_state, 'dead');
+    } finally {
+      db.close();
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

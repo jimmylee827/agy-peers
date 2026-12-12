@@ -10,9 +10,17 @@ Built with pure Node.js ESM (`>=22.5`, built-in `node:sqlite` WAL mode, zero ext
 ## Architecture
 
 - **CLI Core (`bin/agy-peers.mjs` + `lib/`):** Owns all SQLite WAL state transitions, HMAC caller attestation, `/btw` per-tab opt-in enforcement, hop budgets, rate limiting, dedupe, attachment spill, delivery lease claiming, and diagnostics (`--json` on every command).
-- **Thin MCP Server (`bin/agy-peers-mcp.mjs`):** Zero-dependency stdio JSON-RPC 2.0 server exposing 11 tools (`whoami`, `bus_join`, `bus_leave`, `register_peer`, `list_peers`, `send_peer`, `reply_peer`, `cancel_message`, `read_inbox`, `await_reply`, `thread_status`).
-- **Official Antigravity Sidecar (`bin/agy-peers-daemon.mjs`):** 500ms atomic lease-claiming delivery loop + 30s peer reconciler. Wakes idle Antigravity App conversations as **agent messages** (`agentapi send-message`, never `--as-user`), falls back to Parent Relay for subagents if needed, wakes idle `agy` CLI conversations via `agy --conversation <id> --output-format json -p <envelope>`, and leaves Claude Code `hook_only` peers queued cleanly until active.
-- **Hooks (`lib/hooks/antigravity.mjs`, `lib/hooks/claude-code.mjs`):** Fast (<20ms), fail-open hooks for peer registration, HMAC caller attestation (`PreToolUse` overwrite / `updatedInput` + DB fallback), and fast-path atomic message injection (`PreInvocation`, `PostToolUse`, `UserPromptSubmit`, `Stop`).
+- **Thin MCP Server (`bin/agy-peers-mcp.mjs`):** Zero-dependency stdio JSON-RPC 2.0 server exposing 11 tools (`whoami`, `bus_join`, `bus_leave`, `register_peer`, `list_peers`, `send_peer`, `reply_peer`, `cancel_message`, `read_inbox`, `await_reply`, `thread_status`), plus official **Claude Code Channels** (`capabilities.experimental["claude/channel"]` + `notifications/claude/channel`) push-wake when Claude Code CLI is launched with `--dangerously-load-development-channels server:agy-peers` (or `--channels server:agy-peers`).
+- **Official Antigravity Sidecar (`bin/agy-peers-daemon.mjs`):** 500ms atomic lease-claiming delivery loop + 30s peer reconciler. Wakes idle Antigravity App conversations as **agent messages** (`agentapi send-message`, never `--as-user`), falls back to Parent Relay for subagents if needed, wakes idle `agy` CLI conversations via `agy --conversation <id> --output-format json -p <envelope>`, defers `claude_channel` peers to their own MCP channel server, and leaves hook-only Claude Code sessions (e.g., VS Code tabs or un-flagged CLI) queued cleanly until active.
+- **Hooks (`lib/hooks/antigravity.mjs`, `lib/hooks/claude-code.mjs`):** Fast (<20ms), fail-open hooks for peer registration, HMAC caller attestation (`PreToolUse` overwrite / `updatedInput` + DB fallback), Claude host-PID session binding, and fast-path atomic message injection (`PreInvocation`, `PostToolUse`, `UserPromptSubmit`, `Stop`).
+
+## Claude Code Idle Push-Wake (`claude/channel`)
+
+- **Claude Code CLI (real-time idle wake):** Start Claude Code with the official channels flag so `agy-peers-mcp` pushes `notifications/claude/channel` directly into an idle session:
+  ```bash
+  claude --dangerously-load-development-channels server:agy-peers
+  ```
+- **Claude Code VS Code / un-flagged CLI (hook-only):** Channels are safely inactive so non-channel clients never silently drop notifications; incoming auto-wake messages deliver mid-turn on `PostToolUse`, on `UserPromptSubmit`, and on `Stop`.
 
 ## Safety & Invariants
 

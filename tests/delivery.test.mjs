@@ -10,8 +10,15 @@ import { deliverAgentApi, getConversation } from '../lib/adapters/antigravity-ap
 import { deliverCliResume } from '../lib/adapters/antigravity-cli.mjs';
 import { pauseBus, readInbox, sendMessage } from '../lib/bus.mjs';
 import { openDb } from '../lib/db.mjs';
-import { claimQueuedForHook, deliverOneTick, reconcilePeers, sweepExpiredLeases } from '../lib/delivery.mjs';
-import { getPeer, registerOrTouchPeer } from '../lib/peers.mjs';
+import {
+  claimQueuedForChannel,
+  claimQueuedForHook,
+  claimUnansweredRequestsForStop,
+  deliverOneTick,
+  reconcilePeers,
+  sweepExpiredLeases,
+} from '../lib/delivery.mjs';
+import { getPeer, registerOrTouchPeer, setPeerWakeCapability, upsertChannelBinding } from '../lib/peers.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FAKE_AGENTAPI = path.join(__dirname, 'fixtures/fake-agentapi.mjs');
@@ -439,6 +446,80 @@ test('pause kill switch stops daemon and hook claims; claude hook_only stays que
     pauseBus(db, paths, 'stop');
     const claimed = claimQueuedForHook(db, paths, cc.peer_id);
     assert.equal(claimed.length, 0);
+  } finally {
+    db.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('claude_channel atomic claim, Sidecar deferral, Stop catch-up, and dead-PID binding reap', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-peers-chan-deliv-'));
+  const { db, paths } = openDb(tmp);
+  try {
+    const t0 = 1_700_000_000_000;
+    const a = registerOrTouchPeer(db, { nativeId: 'a', runtime: 'agy-app', alias: 'main-a', runState: 'idle', now: t0 });
+    const cc = registerOrTouchPeer(db, {
+      nativeId: 'cc-chan',
+      runtime: 'claude',
+      alias: 'claude-chan',
+      runState: 'idle',
+      now: t0,
+    });
+    setPeerWakeCapability(db, cc.peer_id, 'claude_channel', { now: t0 });
+    upsertChannelBinding(db, { hostPid: 999991, peerId: cc.peer_id, cwd: '/tmp/proj', now: t0 });
+
+    const req = sendMessage(db, paths, { fromPeerId: a.peer_id, to: '@claude-chan', message: 'Wake via channel!', now: t0 });
+    assert.equal(req.ok, true);
+    assert.equal(req.delivery_plan, 'claude_channel_push');
+
+    const fyi = sendMessage(db, paths, { fromPeerId: a.peer_id, to: '@claude-chan', message: 'Passive note', kind: 'fyi', now: t0 + 10 });
+    assert.equal(fyi.ok, true);
+    assert.equal(fyi.delivery_plan, 'passive_inbox');
+
+    // Sidecar skips claude_channel without dead-lettering or firing macOS notifications
+    let notifyCalled = false;
+    const tick = await deliverOneTick(db, paths, {
+      now: t0 + 50,
+      adapters: {
+        notifyClaudePending: () => {
+          notifyCalled = true;
+          return { ok: true, notified: true };
+        },
+      },
+    });
+    assert.equal(notifyCalled, false);
+    assert.equal(tick.deferred[0].reason, 'claude_channel_owned');
+    assert.equal(tick.failed.length, 0);
+
+    // Channel claims only auto-wake messages atomically; hook race gets 0 duplicates
+    const claimed = claimQueuedForChannel(db, paths, cc.peer_id, { claimOwner: 'channel:1', now: t0 + 100 });
+    assert.equal(claimed.length, 1);
+    assert.equal(claimed[0].msg.msg_id, req.msg_id);
+    assert.equal(claimed[0].msg.delivery_state, 'delivered_channel');
+
+    const hookRace = claimQueuedForHook(db, paths, cc.peer_id, { wakePolicies: ['auto'], now: t0 + 101 });
+    assert.equal(hookRace.length, 0);
+
+    // Passive fyi remains queued for UserPromptSubmit / read_inbox
+    assert.equal(
+      db.prepare('SELECT delivery_state FROM messages WHERE msg_id = ?').get(fyi.msg_id).delivery_state,
+      'queued',
+    );
+
+    // Unanswered delivered_channel request is caught ONCE by Stop catch-up
+    const stopCatch = claimUnansweredRequestsForStop(db, paths, cc.peer_id, { now: t0 + 200 });
+    assert.equal(stopCatch.length, 1);
+    assert.equal(stopCatch[0].msg.msg_id, req.msg_id);
+    const stopAgain = claimUnansweredRequestsForStop(db, paths, cc.peer_id, { now: t0 + 300 });
+    assert.equal(stopAgain.length, 0);
+
+    // Reconciler reaps dead host_pid binding and reverts wake_capability -> hook_only
+    const rec = await reconcilePeers(db, {
+      now: t0 + 500,
+      adapters: { isPidAlive: () => false },
+    });
+    assert.ok(rec.updated.some((u) => u.peer_id === cc.peer_id && u.wake_capability === 'hook_only'));
+    assert.equal(getPeer(db, cc.peer_id).wake_capability, 'hook_only');
   } finally {
     db.close();
     fs.rmSync(tmp, { recursive: true, force: true });

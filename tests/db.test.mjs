@@ -114,3 +114,80 @@ test('openDb migrates an existing v1 database to v2 preserving rows and enabling
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('openDb migrates an existing v3 database to v4 enabling claude_channel, delivered_channel, and channel_bindings', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-peers-mig-v4-'));
+  try {
+    const dbPath = path.join(tmp, 'bus.db');
+    const raw = new DatabaseSync(dbPath);
+    raw.exec(`
+      CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
+      INSERT INTO schema_migrations VALUES (1, 1000), (2, 1000), (3, 1000);
+      CREATE TABLE peers (
+        peer_id TEXT PRIMARY KEY, native_id TEXT NOT NULL,
+        runtime TEXT NOT NULL CHECK (runtime IN ('agy-app', 'agy-cli', 'claude')),
+        agent_type TEXT NOT NULL CHECK (agent_type IN ('main', 'subagent', 'side_question')),
+        parent_peer_id TEXT, root_peer_id TEXT, alias TEXT UNIQUE,
+        alias_custom INTEGER NOT NULL DEFAULT 0 CHECK (alias_custom IN (0, 1)),
+        title TEXT, purpose TEXT, cwd TEXT, workspace_paths TEXT, model TEXT,
+        joined INTEGER NOT NULL CHECK (joined IN (0, 1)),
+        run_state TEXT NOT NULL CHECK (run_state IN ('running', 'idle', 'dead')),
+        wake_capability TEXT NOT NULL CHECK (wake_capability IN ('agentapi', 'parent_relay', 'cli_resume', 'hook_only')),
+        last_heartbeat_at INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+      );
+      INSERT INTO peers VALUES ('claude:s1','s1','claude','main',NULL,NULL,'cc-s1',0,'Chat',NULL,'/tmp/p','[]',NULL,1,'idle','hook_only',1000,1000,1000);
+      CREATE TABLE threads (
+        thread_id TEXT PRIMARY KEY, subject TEXT, created_by TEXT NOT NULL,
+        max_hops INTEGER NOT NULL DEFAULT 6, hop_count INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL DEFAULT 'open', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+      );
+      INSERT INTO threads VALUES ('thr_v3', NULL, 'agy-app:a', 6, 1, 'open', 1000, 1000);
+      CREATE TABLE messages (
+        msg_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, reply_to TEXT,
+        from_peer_id TEXT NOT NULL, to_peer_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('request', 'reply', 'fyi')),
+        wake_policy TEXT NOT NULL CHECK (wake_policy IN ('auto', 'passive')),
+        body TEXT NOT NULL, content_hash TEXT NOT NULL,
+        delivery_state TEXT NOT NULL CHECK (
+          delivery_state IN ('queued','claiming','delivered_hook','delivered_agentapi','delivered_relay','delivered_cli','acked','dead_letter','cancelled')
+        ),
+        claim_owner TEXT, claim_expires_at INTEGER, attempts INTEGER NOT NULL DEFAULT 0,
+        next_attempt_at INTEGER NOT NULL DEFAULT 0, last_error TEXT,
+        created_at INTEGER NOT NULL, delivered_at INTEGER, acked_at INTEGER,
+        FOREIGN KEY (thread_id) REFERENCES threads(thread_id)
+      );
+      INSERT INTO messages VALUES ('msg_v3','thr_v3',NULL,'agy-app:a','claude:s1','request','auto','hello','h3','queued',NULL,NULL,0,0,NULL,1000,NULL,NULL);
+    `);
+    raw.close();
+
+    const { db } = openDb(tmp);
+    try {
+      const v4 = db.prepare('SELECT version FROM schema_migrations WHERE version = 4').get();
+      assert.equal(v4?.version, 4);
+
+      // Existing rows preserved and new CHECK values accepted
+      db.prepare("UPDATE peers SET wake_capability = 'claude_channel' WHERE peer_id = ?").run('claude:s1');
+      assert.equal(
+        db.prepare('SELECT wake_capability FROM peers WHERE peer_id = ?').get('claude:s1').wake_capability,
+        'claude_channel',
+      );
+
+      db.prepare("UPDATE messages SET delivery_state = 'delivered_channel' WHERE msg_id = ?").run('msg_v3');
+      assert.equal(
+        db.prepare('SELECT delivery_state FROM messages WHERE msg_id = ?').get('msg_v3').delivery_state,
+        'delivered_channel',
+      );
+
+      db.prepare('INSERT INTO channel_bindings (host_pid, peer_id, cwd, updated_at) VALUES (4242, ?, ?, 2000)').run(
+        'claude:s1',
+        '/tmp/p',
+      );
+      const binding = db.prepare('SELECT * FROM channel_bindings WHERE host_pid = 4242').get();
+      assert.equal(binding.peer_id, 'claude:s1');
+    } finally {
+      db.close();
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
