@@ -207,11 +207,13 @@ test('Antigravity PreInvocation and Stop hooks inject queued messages once and e
     const emptyPre = handleAgyHookEvent('pre-invocation', { conversationId: 'b', rootConversationId: 'b' }, { overrideHome: tmp });
     assert.deepEqual(emptyPre, {});
 
-    // Queue a request -> PreInvocation claims and injects it ONCE
+    // Queue a request -> PreInvocation claims and injects it ONCE with inline user_markdown
     sendMessage(db, paths, { fromPeerId: a.peer_id, to: '@beta', message: 'First ping' });
     const pre1 = handleAgyHookEvent('pre-invocation', { conversationId: 'b', rootConversationId: 'b' }, { overrideHome: tmp });
     assert.equal(pre1.injectSteps.length, 1);
     assert.ok(pre1.injectSteps[0].systemMessage.systemMessage.includes('First ping'));
+    assert.ok(pre1.injectSteps[0].systemMessage.metadata?.user_markdown?.includes('First ping'));
+    assert.ok(pre1.injectSteps[0].systemMessage.metadata?.user_markdown?.includes('@alpha'));
 
     // Second PreInvocation gets {} (already claimed!)
     const pre2 = handleAgyHookEvent('pre-invocation', { conversationId: 'b', rootConversationId: 'b' }, { overrideHome: tmp });

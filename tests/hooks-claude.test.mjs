@@ -76,6 +76,8 @@ test('Claude Code hooks register peer, attest PreToolUse (updatedInput + DB fall
     );
     assert.equal(uOut.hookSpecificOutput.hookEventName, 'UserPromptSubmit');
     assert.ok(uOut.hookSpecificOutput.additionalContext.includes('Message for UserPromptSubmit'));
+    assert.ok(uOut.systemMessage.includes('[agy-peers] Incoming request from @main-a'));
+    assert.ok(uOut.systemMessage.includes('Message for UserPromptSubmit'));
     assert.equal(getPeer(db, 'claude:cc-sess-1').title, 'Investigate auth token refresh bug');
 
     // 3b. PostToolUse delivers high-priority auto-wake messages right after the current tool step
@@ -97,6 +99,8 @@ test('Claude Code hooks register peer, attest PreToolUse (updatedInput + DB fall
     assert.equal(postReq.hookSpecificOutput.hookEventName, 'PostToolUse');
     assert.ok(postReq.hookSpecificOutput.additionalContext.includes('Urgent mid-turn request'));
     assert.ok(!postReq.hookSpecificOutput.additionalContext.includes('Passive mid-turn note'));
+    assert.ok(postReq.systemMessage.includes('[agy-peers] Incoming request from @main-a'));
+    assert.ok(postReq.systemMessage.includes('Urgent mid-turn request'));
 
     // 4. Stop blocks once for auto-wake, respects stop_hook_active, ignores passive fyi
     sendMessage(db, paths, { fromPeerId: agyMain.peer_id, to: ccPeer.peer_id, message: 'Passive FYI', kind: 'fyi' });
@@ -122,6 +126,7 @@ test('Claude Code hooks register peer, attest PreToolUse (updatedInput + DB fall
     );
     assert.equal(stopBlock.decision, 'block');
     assert.ok(stopBlock.reason.includes('Auto-wake on stop'));
+    assert.ok(stopBlock.systemMessage.includes('Auto-wake on stop'));
 
     db.close();
   } finally {
