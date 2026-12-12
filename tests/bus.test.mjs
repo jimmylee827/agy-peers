@@ -417,3 +417,72 @@ test('replyMessage promotes first reply to an unanswered request from fyi to wak
     cleanup();
   }
 });
+
+test('multi-conversation project disambiguation: short-ID auto-aliases + hard ambiguous_target refusal', () => {
+  const { db, paths, cleanup } = makeHarness();
+  try {
+    const sender = registerOrTouchPeer(db, {
+      nativeId: 'sender-1',
+      runtime: 'agy-app',
+      alias: 'caller',
+      cwd: '/tmp/caller-repo',
+      runState: 'running',
+    });
+
+    // Register 2 auto-aliased conversations in the SAME project /tmp/my-app
+    const p1 = registerOrTouchPeer(db, {
+      nativeId: 'aaaa1111',
+      runtime: 'agy-app',
+      cwd: '/tmp/my-app',
+      title: 'Auth refactor',
+      runState: 'idle',
+      now: 1_700_000_000_000,
+    });
+    const p2 = registerOrTouchPeer(db, {
+      nativeId: 'bbbb2222',
+      runtime: 'agy-app',
+      cwd: '/tmp/my-app',
+      title: 'Disk scan report',
+      runState: 'running',
+      now: 1_700_000_010_000,
+    });
+
+    // Auto-aliases include 4-char ID suffix so neither squats on bare "my-app"
+    assert.equal(p1.alias, 'my-app-aaaa');
+    assert.equal(p2.alias, 'my-app-bbbb');
+
+    // Sending to bare project name "my-app" or "@my-app" is mechanically refused with candidates!
+    const ambig = sendMessage(db, paths, { fromPeerId: sender.peer_id, to: 'my-app', message: 'Hello?' });
+    assert.equal(ambig.ok, false);
+    assert.equal(ambig.error, 'ambiguous_target');
+    assert.equal(ambig.project, 'my-app');
+    assert.equal(ambig.candidates.length, 2);
+    assert.equal(ambig.candidates[0].alias, '@my-app-bbbb'); // running/most-recent first
+
+    // Targeting a specific short-ID alias or exact peer_id succeeds cleanly!
+    const exact = sendMessage(db, paths, { fromPeerId: sender.peer_id, to: '@my-app-bbbb', message: 'Hi bbbb!' });
+    assert.equal(exact.ok, true);
+    assert.equal(exact.to_peer_id, p2.peer_id);
+
+    // Legacy DB case: an old auto-assigned alias (alias_custom=0) squatting on bare project name
+    // is ALSO refused when >1 peer exists in that project!
+    db.prepare('UPDATE peers SET alias = ?, alias_custom = 0 WHERE peer_id = ?').run('my-app', p1.peer_id);
+    const legacyAmbig = sendMessage(db, paths, { fromPeerId: sender.peer_id, to: '@my-app', message: 'Legacy?' });
+    assert.equal(legacyAmbig.ok, false);
+    assert.equal(legacyAmbig.error, 'ambiguous_target');
+
+    // Single-peer project resolves cleanly by bare project name
+    const solo = registerOrTouchPeer(db, {
+      nativeId: 'cccc3333',
+      runtime: 'agy-app',
+      cwd: '/tmp/solo-repo',
+      title: 'Solo task',
+      runState: 'idle',
+    });
+    const soloSend = sendMessage(db, paths, { fromPeerId: sender.peer_id, to: 'solo-repo', message: 'Hi solo!' });
+    assert.equal(soloSend.ok, true);
+    assert.equal(soloSend.to_peer_id, solo.peer_id);
+  } finally {
+    cleanup();
+  }
+});

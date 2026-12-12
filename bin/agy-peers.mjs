@@ -70,7 +70,7 @@ function printHelp() {
 Usage:
   agy-peers init [--json]
   agy-peers doctor [--live] [--json]
-  agy-peers peers [--all] [--include-dead] [--runtime <r>] [--type <t>] [--json]
+  agy-peers peers [--all] [--include-dead] [--runtime <r>] [--type <t>] [--project <p>] [--json]
   agy-peers register <native_id> [--runtime agy-app|agy-cli|claude] [--type main|subagent|side_question] [--alias <a>] [--purpose <p>] [--cwd <dir>] [--json]
   agy-peers join <peer_or_alias> [--alias <a>] [--purpose <p>] [--json]
   agy-peers leave <peer_or_alias> [--json]
@@ -86,7 +86,7 @@ Usage:
   agy-peers resume [--json]
   agy-peers daemon [--once] [--poll-ms N]
   agy-peers hook agy <session-start|pre-tool-use|pre-invocation|stop>
-  agy-peers hook claude <session-start|pre-tool-use|post-tool-use|user-prompt-submit|stop>
+  agy-peers hook claude <session-start|session-end|pre-tool-use|post-tool-use|user-prompt-submit|stop>
 `);
 }
 
@@ -201,6 +201,7 @@ async function main() {
         includeDead: Boolean(flags['include-dead']),
         runtime: flags.runtime || null,
         agentType: flags.type || null,
+        project: flags.project || null,
       }).map((p) => ({
         ...p,
         last_active_ago: formatTimeAgo(p.last_heartbeat_at, now),

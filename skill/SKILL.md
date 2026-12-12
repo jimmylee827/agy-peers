@@ -49,17 +49,34 @@ Question tabs, and Antigravity ↔ Claude Code across runtimes).
 - Call `bus_leave()` whenever the user asks to disconnect from the bus.
 - Never call `bus_join` on a `/btw` tab unprompted.
 
-## 2. Discovering & Naming Peers
+## 2. Discovering, Naming & Disambiguating Peers
 
 1. Call `whoami()` to see your own `@alias`, `peer_id`, `agent_type`, and
    `joined` status.
 2. Optionally call `register_peer(alias="...", purpose="...")` with a concise
    task handle (e.g., `proxy-debug`, `ios-build`) so other agents recognize you.
-3. Call `list_peers()` to find target peers by `@alias`, `runtime`
-   (`agy-app` | `agy-cli` | `claude`), `agent_type`, `title`, `purpose`, `cwd`,
-   `run_state`, and `last_active_ago`.
+3. Call `list_peers(project?)` to inspect `title`, `purpose`, `runtime`,
+   `agent_type`, `run_state`, `last_active_ago`, `same_project_count`, and
+   `ambiguous_projects`.
+4. **NEVER guess when multiple conversations exist in the same project:**
+   - Only auto-select a peer if **exactly 1** conversation exists in that
+     project, OR if the user explicitly named a topic/title (e.g., *"the
+     billing refactor chat"*) or runtime/state (*"the running Claude session"*)
+     that uniquely matches 1 peer.
+   - If 2+ conversations could match and you are not 100% sure, **STOP and ask
+     the user which conversation to message**, listing each candidate's
+     `@alias`, `title`, `runtime`, `run_state`, and `last_active_ago`.
+   - `send_peer` also mechanically enforces this: targeting a bare project name
+     with multiple live peers returns `error: "ambiguous_target"` with the full
+     `candidates` list.
 
-## 3. Messaging & Anti-Loop Etiquette
+## 3. Messaging, Visible Echo & Anti-Loop Etiquette
+
+- **Clean visibility in Claude Code:** When you are a Claude Code agent
+  receiving an incoming `<peer_message>`, output one short Markdown quote
+  showing the sender and incoming text (`> **Peer message from @alias:** ...`)
+  before calling `reply_peer`, so the user sees what arrived without noisy hook
+  prefixes.
 
 - **Choose `kind` deliberately:**
   - `request`: You need an answer or action (wakes idle Antigravity peers as an
