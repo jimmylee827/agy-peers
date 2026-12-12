@@ -16,6 +16,7 @@ import { canonicalPeerId, detectRuntime } from '../lib/classify.mjs';
 import { openDb } from '../lib/db.mjs';
 import { runDoctor } from '../lib/doctor.mjs';
 import { formatTimeAgo, joinBus, leaveBus, listPeers, registerOrTouchPeer, resolvePeerTarget } from '../lib/peers.mjs';
+import { disableVsCodeWake, enableVsCodeWake, getVsCodeWakeStatus } from '../lib/vscode-wake.mjs';
 
 function parseArgs(argv) {
   const positionals = [];
@@ -84,6 +85,7 @@ Usage:
   agy-peers thread close <thread_id> [--json]
   agy-peers pause [reason] [--json]
   agy-peers resume [--json]
+  agy-peers vscode-wake status | enable | disable [--settings <path>] [--json]
   agy-peers daemon [--once] [--poll-ms N]
   agy-peers hook agy <session-start|pre-tool-use|pre-invocation|stop>
   agy-peers hook claude <session-start|session-end|pre-tool-use|post-tool-use|user-prompt-submit|stop>
@@ -150,6 +152,37 @@ async function main() {
       return;
     }
     process.stderr.write(`Unknown hook harness: ${harness}\n`);
+    process.exit(2);
+  }
+
+  if (cmd === 'vscode-wake') {
+    const sub = positionals[1] || 'status';
+    const opts = {
+      ...(flags.settings ? { settingsPath: flags.settings } : {}),
+      ...(flags.symlink ? { symlinkPath: flags.symlink } : {}),
+    };
+    if (sub === 'status') {
+      const res = getVsCodeWakeStatus(opts);
+      output(res, asJson, (d) =>
+        `VS Code live wake: ${d.enabled ? 'ENABLED' : 'DISABLED'} (current=${d.current_wrapper || 'none'}, chained_next=${d.chained_next_wrapper || 'none'})`,
+      );
+      return;
+    }
+    if (sub === 'enable') {
+      const res = enableVsCodeWake(opts);
+      output(res, asJson, (d) =>
+        `Enabled VS Code live wake -> ${d.wrapper_symlink}${d.chained_next_wrapper ? ` (chained to ${d.chained_next_wrapper})` : ''}\n${d.note}`,
+      );
+      return;
+    }
+    if (sub === 'disable') {
+      const res = disableVsCodeWake(opts);
+      output(res, asJson, (d) =>
+        `Disabled VS Code live wake (restored=${d.restored_wrapper || 'removed'})`,
+      );
+      return;
+    }
+    output({ ok: false, error: `unknown vscode-wake subcommand: ${sub}` }, asJson);
     process.exit(2);
   }
 

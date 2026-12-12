@@ -85,11 +85,12 @@ Question tabs, and Antigravity ↔ Claude Code across runtimes).
   reply via `reply_peer` saying so).
 
 - **Claude Code idle wake vs. hook-only:**
-  - Claude Code CLI sessions launched with
-    `claude --dangerously-load-development-channels server:agy-peers` have
-    `wake_capability: "claude_channel"` and wake automatically while idle via
-    official `notifications/claude/channel`.
-  - Claude Code VS Code tabs or un-flagged CLI sessions have
+  - VS Code Claude Code tabs with `agy-peers vscode-wake enable` (official
+    `claudeCode.claudeProcessWrapper` `stream-json` bridge) and Claude Code CLI
+    sessions launched with
+    `claude --dangerously-load-development-channels server:agy-peers` both have
+    `wake_capability: "claude_channel"` and wake automatically while idle.
+  - Unwrapped VS Code tabs or un-flagged CLI sessions have
     `wake_capability: "hook_only"` (`delivery_plan: "queued_until_active"`) —
     messages deliver mid-turn on `PostToolUse` or on the next user turn.
 

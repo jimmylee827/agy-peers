@@ -14,13 +14,22 @@ Built with pure Node.js ESM (`>=22.5`, built-in `node:sqlite` WAL mode, zero ext
 - **Official Antigravity Sidecar (`bin/agy-peers-daemon.mjs`):** 500ms atomic lease-claiming delivery loop + 30s peer reconciler. Wakes idle Antigravity App conversations as **agent messages** (`agentapi send-message`, never `--as-user`), falls back to Parent Relay for subagents if needed, wakes idle `agy` CLI conversations via `agy --conversation <id> --output-format json -p <envelope>`, defers `claude_channel` peers to their own MCP channel server, and leaves hook-only Claude Code sessions (e.g., VS Code tabs or un-flagged CLI) queued cleanly until active.
 - **Hooks (`lib/hooks/antigravity.mjs`, `lib/hooks/claude-code.mjs`):** Fast (<20ms), fail-open hooks for peer registration, HMAC caller attestation (`PreToolUse` overwrite / `updatedInput` + DB fallback), Claude host-PID session binding, and fast-path atomic message injection (`PreInvocation`, `PostToolUse`, `UserPromptSubmit`, `Stop`).
 
-## Claude Code Idle Push-Wake (`claude/channel`)
+## Claude Code Live Idle Push-Wake (VS Code & CLI)
 
-- **Claude Code CLI (real-time idle wake):** Start Claude Code with the official channels flag so `agy-peers-mcp` pushes `notifications/claude/channel` directly into an idle session:
+- **VS Code Claude Code Extension (live idle wake):** Enable the official `claudeCode.claudeProcessWrapper` bridge (chains transparently to any existing wrapper and is 1-command reversible):
+  ```bash
+  agy-peers vscode-wake enable
+  # Reload / reopen Claude Code tabs in VS Code
+  # To check status or revert cleanly:
+  agy-peers vscode-wake status --json
+  agy-peers vscode-wake disable
+  ```
+  Idle VS Code tabs automatically wake via Claude Code's official bidirectional `--input-format stream-json` + `--replay-user-messages` stdio protocol and stream the incoming peer message + reply live in the chat panel.
+- **Claude Code CLI (official `claude/channel`):** Start Claude Code with the official channels flag so `agy-peers-mcp` pushes `notifications/claude/channel` directly into an idle terminal session:
   ```bash
   claude --dangerously-load-development-channels server:agy-peers
   ```
-- **Claude Code VS Code / un-flagged CLI (hook-only):** Channels are safely inactive so non-channel clients never silently drop notifications; incoming auto-wake messages deliver mid-turn on `PostToolUse`, on `UserPromptSubmit`, and on `Stop`.
+- **Fallback (unwrapped VS Code / un-flagged CLI):** Sessions stay `hook_only` so notifications are never silently dropped; incoming auto-wake messages deliver mid-turn on `PostToolUse`, on `UserPromptSubmit`, and on `Stop`.
 
 ## Safety & Invariants
 

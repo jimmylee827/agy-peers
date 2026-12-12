@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Official VS Code `claudeCode.claudeProcessWrapper` bridge for agy-peers live idle push-wake.
+# - Transparently chains to any pre-existing wrapper configured in ~/.agy-peers/claude-wrapper.next
+#   (or $AGY_PEERS_CLAUDE_NEXT) without modifying it.
+# - Non-stream-json invocations (--version, auth status, trust checks) exec directly with 0ms overhead.
+# - Bidirectional stream-json sessions run through bin/agy-peers-claude-bridge.mjs so idle VS Code
+#   Claude Code tabs wake automatically on incoming agy-peers requests/replies.
+
+set -euo pipefail
+
+# Resolve symlink to repo root (macOS has no readlink -f)
+source_path="${BASH_SOURCE[0]}"
+[[ "$source_path" == /* ]] || source_path="$PWD/$source_path"
+source_links=0
+while [[ -L "$source_path" ]]; do
+  if (( ++source_links > 40 )); then
+    printf '%s\n' '[agy-peers-claude-wrapper] too many symbolic links' >&2
+    exit 127
+  fi
+  link_target="$(readlink "$source_path")"
+  case "$link_target" in
+    /*) source_path="$link_target" ;;
+    *) source_path="${source_path%/*}/$link_target" ;;
+  esac
+done
+REPO_DIR="$(CDPATH= cd -P "${source_path%/*}/.." && pwd)"
+SELF_PATH="$source_path"
+
+# Resolve optional chained next wrapper (e.g. an existing claudeCode.claudeProcessWrapper)
+PEERS_HOME="${AGY_PEERS_HOME:-$HOME/.agy-peers}"
+NEXT_CMD="${AGY_PEERS_CLAUDE_NEXT:-}"
+if [[ -z "$NEXT_CMD" && -r "$PEERS_HOME/claude-wrapper.next" ]]; then
+  IFS= read -r NEXT_CMD < "$PEERS_HOME/claude-wrapper.next" || true
+fi
+
+# Guard against self-recursion or broken next target
+if [[ -n "$NEXT_CMD" ]]; then
+  if [[ ! -x "$NEXT_CMD" || "$NEXT_CMD" -ef "$SELF_PATH" || "$NEXT_CMD" -ef "${BASH_SOURCE[0]}" ]]; then
+    NEXT_CMD=""
+  fi
+fi
+
+# Fast check: only engage the Node stream-json bridge when BOTH --input-format stream-json
+# and --output-format stream-json are present.
+has_in=0
+has_out=0
+prev=""
+for arg in "$@"; do
+  if [[ "$arg" == "--input-format=stream-json" || ( "$prev" == "--input-format" && "$arg" == "stream-json" ) ]]; then
+    has_in=1
+  fi
+  if [[ "$arg" == "--output-format=stream-json" || ( "$prev" == "--output-format" && "$arg" == "stream-json" ) ]]; then
+    has_out=1
+  fi
+  prev="$arg"
+done
+
+run_direct() {
+  if [[ -n "$NEXT_CMD" ]]; then
+    exec "$NEXT_CMD" "$@"
+  fi
+  exec "$@"
+}
+
+if [[ "$has_in" -ne 1 || "$has_out" -ne 1 || "${AGY_PEERS_VSCODE_WAKE:-1}" == "0" ]]; then
+  run_direct "$@"
+fi
+
+# Locate Node.js (macOS GUI apps like VS Code may launch with a minimal PATH)
+NODE_BIN=""
+for candidate in "${NODE_BIN_OVERRIDE:-}" "$(command -v node 2>/dev/null || true)" /opt/homebrew/bin/node /usr/local/bin/node; do
+  if [[ -n "$candidate" && -x "$candidate" ]]; then
+    NODE_BIN="$candidate"
+    break
+  fi
+done
+
+if [[ -z "$NODE_BIN" || ! -r "$REPO_DIR/bin/agy-peers-claude-bridge.mjs" ]]; then
+  # Fail open: never prevent VS Code Claude Code from launching
+  run_direct "$@"
+fi
+
+if [[ -n "$NEXT_CMD" ]]; then
+  exec "$NODE_BIN" "$REPO_DIR/bin/agy-peers-claude-bridge.mjs" --next "$NEXT_CMD" -- "$@"
+else
+  exec "$NODE_BIN" "$REPO_DIR/bin/agy-peers-claude-bridge.mjs" -- "$@"
+fi
