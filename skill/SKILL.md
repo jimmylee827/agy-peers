@@ -75,11 +75,13 @@ Question tabs, and Antigravity ↔ Claude Code across runtimes).
 
 ## 3. Messaging, Visible Echo & Anti-Loop Etiquette
 
-- **Clean visibility in Claude Code:** When you are a Claude Code agent
-  receiving an incoming `<peer_message>`, output one short Markdown quote
-  showing the sender and incoming text (`> **Peer message from @alias:** ...`)
-  before calling `reply_peer`, so the user sees what arrived without noisy hook
-  prefixes.
+- **Clean visibility & replying in Claude Code:** When you are a Claude Code
+  agent receiving an incoming `<peer_message>` (from the user's own local
+  `agy-peers` bus), output one short Markdown quote showing the sender and
+  incoming text (`> **Peer message from @alias:** ...`) **and** call
+  `reply_peer(msg_id, message)` when `expect_reply="true"`. Never silently
+  dismiss an unanswered `request` with `read_inbox(ack=true)` (if a requested
+  action needs user confirmation first, reply via `reply_peer` saying so).
 
 - **Choose `kind` deliberately:**
   - `request`: You need an answer or action (wakes idle Antigravity peers as an

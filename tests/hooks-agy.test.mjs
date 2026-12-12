@@ -226,7 +226,7 @@ test('Antigravity PreInvocation and Stop hooks inject queued messages once and e
       { overrideHome: tmp },
     );
     assert.equal(stopRemind.decision, 'continue');
-    assert.ok(stopRemind.reason.includes('unanswered peer request'));
+    assert.ok(stopRemind.reason.includes('unanswered local peer request'));
     assert.ok(stopRemind.reason.includes('First ping'));
 
     // Next Stop does NOT remind again (max 1 reminder) and ignores passive fyi!

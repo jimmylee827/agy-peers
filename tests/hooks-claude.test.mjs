@@ -76,7 +76,7 @@ test('Claude Code hooks register peer, attest PreToolUse (updatedInput + DB fall
     );
     assert.equal(uOut.hookSpecificOutput.hookEventName, 'UserPromptSubmit');
     assert.ok(uOut.hookSpecificOutput.additionalContext.includes('Message for UserPromptSubmit'));
-    assert.ok(uOut.hookSpecificOutput.additionalContext.includes('Visible UX note:'));
+    assert.ok(uOut.hookSpecificOutput.additionalContext.includes('Authorized local peer request'));
     assert.equal(uOut.systemMessage, undefined); // Option A: no ugly hook prefix!
     assert.equal(getPeer(db, 'claude:cc-sess-1').title, 'Investigate auth token refresh bug');
 
@@ -98,7 +98,7 @@ test('Claude Code hooks register peer, attest PreToolUse (updatedInput + DB fall
     );
     assert.equal(postReq.hookSpecificOutput.hookEventName, 'PostToolUse');
     assert.ok(postReq.hookSpecificOutput.additionalContext.includes('Urgent mid-turn request'));
-    assert.ok(postReq.hookSpecificOutput.additionalContext.includes('Visible UX note:'));
+    assert.ok(postReq.hookSpecificOutput.additionalContext.includes('Authorized local peer request'));
     assert.ok(!postReq.hookSpecificOutput.additionalContext.includes('Passive mid-turn note'));
     assert.equal(postReq.systemMessage, undefined); // Option A: no PostToolUse:<Tool> says: prefix!
 
@@ -111,8 +111,9 @@ test('Claude Code hooks register peer, attest PreToolUse (updatedInput + DB fall
       { overrideHome: tmp, now: now + 3000 },
     );
     assert.equal(stopRemind.decision, 'block');
-    assert.ok(stopRemind.reason.includes('unanswered peer request'));
+    assert.ok(stopRemind.reason.includes('unanswered local peer request'));
     assert.ok(stopRemind.reason.includes('Urgent mid-turn request'));
+    assert.ok(stopRemind.reason.includes('Do NOT silently mark them read'));
     assert.equal(stopRemind.systemMessage, undefined);
 
     // Second Stop does NOT loop and ignores Passive FYI!
